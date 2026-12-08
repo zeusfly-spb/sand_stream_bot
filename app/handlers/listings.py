@@ -13,12 +13,17 @@ from app.keyboards.listings import (
     QUANTITY_UNITS,
 )
 from app.keyboards.main_menu import ADD_LISTING, main_menu_keyboard
-from app.keyboards.search import BACK, listing_city_keyboard
-from app.services.search import find_city
+from app.keyboards.search import (
+    BACK,
+    listing_city_keyboard,
+    listing_material_keyboard,
+)
+from app.services.search import find_city, find_material
 from app.services.access import is_admin
 
 from html import escape
 from app.services.listings import create_listing, UNIT_LABELS
+
 import logging
 logger = logging.getLogger(__name__)
 
@@ -103,17 +108,25 @@ async def start_listing(
         )
         return
 
+    keyboard = await listing_material_keyboard()
+
+    if keyboard is None:
+        await message.answer(
+            "Справочник материалов пока пуст.\n"
+            "Добавьте активные материалы через Django Admin.",
+            reply_markup=main_menu_keyboard(),
+        )
+        return
+
     await state.clear()
     await state.set_state(ListingForm.material)
 
     await message.answer(
         "➕ <b>Новое объявление</b>\n\n"
         "Шаг 1 из 10.\n"
-        "Введите название материала:\n\n"
-        "Например: песок карьерный, щебень гранитный.",
-        reply_markup=ReplyKeyboardRemove(),
+        "Выберите материал из списка:",
+        reply_markup=keyboard,
     )
-
 
 
 @router.message(ListingForm.material)
@@ -452,6 +465,13 @@ async def confirm_listing(
             data,
             telegram_user_data,
         )
+
+    except ValueError as error:
+        await callback.answer(
+            str(error),
+            show_alert=True,
+        )
+        return
 
     except Exception:
         logger.exception("Ошибка создания объявления")

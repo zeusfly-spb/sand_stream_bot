@@ -4,7 +4,6 @@ from decimal import Decimal
 from asgiref.sync import sync_to_async
 from django.db import transaction
 from django.utils import timezone
-from django.utils.text import slugify
 
 from accounts.models import TelegramUser
 from catalog.models import City, Listing, MaterialType
@@ -16,17 +15,6 @@ UNIT_LABELS = {
     "bag": "меш.",
     "pcs": "шт.",
 }
-
-def _slug_for(name: str) -> str:
-    base = slugify(name, allow_unicode=True) or "material"
-    slug = base
-    index = 2
-
-    while MaterialType.objects.exclude(name=name).filter(slug=slug).exists():
-        slug = f"{base}-{index}"
-        index += 1
-
-    return slug
 
 
 def _create_listing(data: dict, telegram_user_data: dict) -> str:
@@ -41,12 +29,20 @@ def _create_listing(data: dict, telegram_user_data: dict) -> str:
             },
         )
 
-        unit_label = UNIT_LABELS[data["unit"]]
+        material_id = data.get("material_id")
 
-        material, _ = MaterialType.objects.get_or_create(
-            name=data["material_name"],
-            defaults={"slug": _slug_for(data["material_name"])},
-        )
+        material = MaterialType.objects.filter(
+            pk=material_id,
+            is_active=True,
+        ).first()
+
+        if material is None:
+            raise ValueError(
+                "Выбранный материал больше не доступен. "
+                "Выберите другой материал."
+            )
+
+        unit_label = UNIT_LABELS[data["unit"]]
 
         city = None
         city_id = data.get("city_id")

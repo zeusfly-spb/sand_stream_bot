@@ -41,6 +41,16 @@ def _active_city_names() -> tuple[str, ...]:
 def material_keyboard() -> ReplyKeyboardMarkup:
     return _build([ANY_MATERIAL, *_active_material_names(), BACK])
 
+@sync_to_async
+def listing_material_keyboard() -> ReplyKeyboardMarkup | None:
+    """Клавиатура активных материалов для создания объявления."""
+    materials = _active_material_names()
+
+    if not materials:
+        return None
+
+    return _build([*materials, BACK])
+
 
 @sync_to_async
 def city_keyboard() -> ReplyKeyboardMarkup:
