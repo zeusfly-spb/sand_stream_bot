@@ -2,7 +2,9 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import path
-from accounts.api_views import RegisterView
+from knox import views as knox_views
+
+from accounts.api_views import CurrentUserView, LoginView, RegisterView
 from config.api_views import (
     listings_view,
     listing_detail_view,
@@ -15,6 +17,10 @@ from config.api_views import (
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/accounts/register/", RegisterView.as_view(), name="api-register"),
+    path("api/accounts/login/", LoginView.as_view(), name="api-login"),
+    path("api/accounts/logout/", knox_views.LogoutView.as_view(), name="api-logout"),
+    path("api/accounts/logout-all/", knox_views.LogoutAllView.as_view(), name="api-logout-all"),
+    path("api/accounts/me/", CurrentUserView.as_view(), name="api-current-user"),
     path("api/catalog/listings/", listings_view, name="api-listings"),
     path("api/catalog/listings/<str:pk>/", listing_detail_view, name="api-listing-detail"),
     path("api/catalog/materials/", materials_list, name="api-materials"),

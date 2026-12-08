@@ -1,6 +1,6 @@
 import uuid
 
-from django.contrib.auth import get_user_model
+from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from rest_framework import serializers
@@ -76,3 +76,39 @@ class RegistrationSerializer(serializers.Serializer):
         )
 
         return user
+
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(
+        write_only=True,
+        trim_whitespace=False,
+        max_length=128,
+    )
+
+    default_error_messages = {
+        "invalid_credentials": "Неверный email или пароль.",
+    }
+
+    def validate(self, attrs):
+        email = attrs["email"].strip().lower()
+        password = attrs["password"]
+
+        user_record = User.objects.filter(email__iexact=email).first()
+        user = None
+
+        if user_record is not None:
+            user = authenticate(
+                request=self.context.get("request"),
+                username=user_record.get_username(),
+                password=password,
+            )
+
+        if user is None:
+            raise serializers.ValidationError(
+                self.error_messages["invalid_credentials"],
+                code="invalid_credentials",
+            )
+
+        attrs["user"] = user
+        return attrs
