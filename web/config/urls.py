@@ -2,6 +2,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import path
+from accounts.api_views import RegisterView
 from config.api_views import (
     listings_view,
     listing_detail_view,
@@ -13,6 +14,7 @@ from config.api_views import (
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("api/accounts/register/", RegisterView.as_view(), name="api-register"),
     path("api/catalog/listings/", listings_view, name="api-listings"),
     path("api/catalog/listings/<str:pk>/", listing_detail_view, name="api-listing-detail"),
     path("api/catalog/materials/", materials_list, name="api-materials"),
