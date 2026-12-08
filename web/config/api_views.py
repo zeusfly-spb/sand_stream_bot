@@ -2,7 +2,7 @@ import json
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.shortcuts import get_object_or_404
-from catalog.models import MaterialType, City, Listing, ListingPhoto, Subscription
+from catalog.models import MaterialType, City, Listing, ListingPhoto
 from accounts.models import TelegramUser
 
 def user_to_dict(user):
@@ -70,15 +70,6 @@ def listing_to_dict(l):
         "published_at": l.published_at.isoformat() if l.published_at else None
     }
 
-def subscription_to_dict(s):
-    return {
-        "id": s.id,
-        "subscriber": s.subscriber.telegram_id if s.subscriber else 0,
-        "material_type": material_to_dict(s.material_type),
-        "city": city_to_dict(s.city),
-        "is_active": s.is_active
-    }
-
 @csrf_exempt
 def materials_list(request):
     items = MaterialType.objects.filter(is_active=True)
@@ -142,53 +133,3 @@ def listings_view(request):
 def listing_detail_view(request, pk):
     listing = get_object_or_404(Listing, pk=pk)
     return JsonResponse(listing_to_dict(listing))
-
-@csrf_exempt
-def users_view(request):
-    if request.method == "POST":
-        try:
-            data = json.loads(request.body)
-            telegram_id = data.get("telegram_id")
-            user, created = TelegramUser.objects.get_or_create(
-                telegram_id=telegram_id,
-                defaults={
-                    "first_name": data.get("first_name", f"User {telegram_id}"),
-                    "username": data.get("username", ""),
-                    "role": data.get("role", "user")
-                }
-            )
-            return JsonResponse(user_to_dict(user))
-        except Exception as e:
-            return JsonResponse({"error": str(e)}, status=400)
-
-    telegram_id = request.GET.get("telegram_id")
-    qs = TelegramUser.objects.all()
-    if telegram_id:
-        qs = qs.filter(telegram_id=telegram_id)
-    return JsonResponse([user_to_dict(u) for u in qs], safe=False)
-
-@csrf_exempt
-def subscriptions_view(request):
-    if request.method == "POST":
-        try:
-            data = json.loads(request.body)
-            telegram_id = data.get("telegram_id")
-            user = TelegramUser.objects.filter(telegram_id=telegram_id).first()
-            if not user:
-                return JsonResponse({"error": "User not found"}, status=404)
-
-            sub, _ = Subscription.objects.get_or_create(
-                subscriber=user,
-                material_type_id=data.get("material_type_id"),
-                city_id=data.get("city_id"),
-                defaults={"is_active": True}
-            )
-            return JsonResponse(subscription_to_dict(sub), status=201)
-        except Exception as e:
-            return JsonResponse({"error": str(e)}, status=400)
-
-    telegram_id = request.GET.get("telegram_id")
-    qs = Subscription.objects.all()
-    if telegram_id:
-        qs = qs.filter(subscriber__telegram_id=telegram_id)
-    return JsonResponse([subscription_to_dict(s) for s in qs], safe=False)
