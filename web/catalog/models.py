@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 
@@ -56,7 +57,17 @@ class Listing(models.Model):
         "accounts.TelegramUser",
         on_delete=models.CASCADE,
         related_name="listings",
-        verbose_name="поставщик",
+        verbose_name="поставщик Telegram",
+        null=True,
+        blank=True,
+    )
+    app_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="listings",
+        verbose_name="поставщик приложения",
+        null=True,
+        blank=True,
     )
 
     # Новые связанные поля (заполняем постепенно, старые записи живут на *_raw)
@@ -130,6 +141,15 @@ class Listing(models.Model):
         verbose_name = "объявление"
         verbose_name_plural = "Объявления"
         ordering = ("-created_at",)
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(seller__isnull=False, app_user__isnull=True)
+                    | models.Q(seller__isnull=True, app_user__isnull=False)
+                ),
+                name="listing_exactly_one_owner",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["status", "material_type", "city", "-published_at"],
