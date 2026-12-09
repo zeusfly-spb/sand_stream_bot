@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -6,8 +7,13 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from catalog.models import Listing
-from catalog.serializers import ListingCreateSerializer, ListingWriteSerializer
+from catalog.models import Listing, ListingPhoto
+from catalog.serializers import (
+    ListingCreateSerializer,
+    ListingPhotoUploadSerializer,
+    ListingWriteSerializer,
+    MAX_LISTING_PHOTOS,
+)
 from config.api_views import listing_to_dict
 
 
@@ -126,3 +132,125 @@ class ListingDetailView(APIView):
         )
         listing.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ListingPhotoCollectionView(APIView):
+    """Добавляет фотографии к собственному объявлению Android-пользователя."""
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def post(self, request, pk):
+        serializer = ListingPhotoUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        photos = serializer.validated_data.get("photos", [])
+        if not photos:
+            return Response(
+                {"photos": ["Добавьте хотя бы одну фотографию."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            listing = get_object_or_404(
+                Listing.objects.select_for_update(),
+                pk=pk,
+                app_user=request.user,
+            )
+            current_count = listing.photos.count()
+            if current_count + len(photos) > MAX_LISTING_PHOTOS:
+                return Response(
+                    {"photos": ["В объявлении может быть не более 5 фотографий."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            for position, image in enumerate(photos, start=current_count):
+                ListingPhoto.objects.create(
+                    listing=listing,
+                    image=image,
+                    position=position,
+                )
+
+        listing = Listing.objects.prefetch_related("photos").get(pk=listing.pk)
+        return Response(
+            listing_to_dict(listing, request=request),
+            status=status.HTTP_200_OK,
+        )
+
+
+class ListingPhotoDetailView(APIView):
+    """Удаляет одну фотографию только из собственного объявления."""
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk, photo_id):
+        with transaction.atomic():
+            listing = get_object_or_404(
+                Listing.objects.select_for_update(),
+                pk=pk,
+                app_user=request.user,
+            )
+            photo = get_object_or_404(
+                ListingPhoto.objects.select_for_update(),
+                pk=photo_id,
+                listing=listing,
+            )
+            storage = photo.image.storage
+            image_name = photo.image.name
+            photo.delete()
+
+            remaining_photos = list(
+                listing.photos.order_by("position", "created_at")
+            )
+            for position, remaining_photo in enumerate(remaining_photos):
+                remaining_photo.position = position
+            ListingPhoto.objects.bulk_update(remaining_photos, ["position"])
+
+            if image_name:
+                transaction.on_commit(lambda: storage.delete(image_name))
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ListingPhotoOrderView(APIView):
+    """Сохраняет порядок всех фотографий объявления по UUID."""
+
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, pk):
+        photo_ids = request.data.get("photo_ids")
+        if not isinstance(photo_ids, list) or not all(
+            isinstance(photo_id, str) for photo_id in photo_ids
+        ):
+            return Response(
+                {"photo_ids": ["Ожидается массив UUID фотографий."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            listing = get_object_or_404(
+                Listing.objects.select_for_update(),
+                pk=pk,
+                app_user=request.user,
+            )
+            photos = list(
+                listing.photos.select_for_update().order_by("position", "created_at")
+            )
+            current_ids = {str(photo.pk) for photo in photos}
+            if (
+                len(photo_ids) != len(current_ids)
+                or len(set(photo_ids)) != len(photo_ids)
+                or set(photo_ids) != current_ids
+            ):
+                return Response(
+                    {"photo_ids": ["Передайте UUID всех фотографий объявления без повторов."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            photos_by_id = {str(photo.pk): photo for photo in photos}
+            for position, photo_id in enumerate(photo_ids):
+                photos_by_id[photo_id].position = position
+
+            ListingPhoto.objects.bulk_update(photos, ["position"])
+
+        listing = Listing.objects.prefetch_related("photos").get(pk=listing.pk)
+        return Response(listing_to_dict(listing, request=request))

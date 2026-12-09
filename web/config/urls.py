@@ -8,6 +8,9 @@ from accounts.api_views import CurrentUserView, LoginView, RegisterView
 from catalog.api_views import (
     ListingCollectionView,
     ListingDetailView,
+    ListingPhotoCollectionView,
+    ListingPhotoDetailView,
+    ListingPhotoOrderView,
     MyListingListView,
 )
 from config.api_views import materials_list, cities_list
@@ -22,6 +25,9 @@ urlpatterns = [
     path("api/catalog/listings/", ListingCollectionView.as_view(), name="api-listings"),
     path("api/catalog/my-listings/", MyListingListView.as_view(), name="api-my-listings"),
     path("api/catalog/listings/<str:pk>/", ListingDetailView.as_view(), name="api-listing-detail"),
+    path("api/catalog/listings/<str:pk>/photos/", ListingPhotoCollectionView.as_view(), name="api-listing-photos"),
+    path("api/catalog/listings/<str:pk>/photos/order/", ListingPhotoOrderView.as_view(), name="api-listing-photo-order"),
+    path("api/catalog/listings/<str:pk>/photos/<uuid:photo_id>/", ListingPhotoDetailView.as_view(), name="api-listing-photo-detail"),
     path("api/catalog/materials/", materials_list, name="api-materials"),
     path("api/catalog/cities/", cities_list, name="api-cities"),
 ]

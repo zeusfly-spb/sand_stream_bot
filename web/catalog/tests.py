@@ -11,7 +11,7 @@ from PIL import Image
 from rest_framework.test import APITestCase
 
 from accounts.models import AppUserProfile, TelegramUser
-from catalog.models import City, Listing, MaterialType
+from catalog.models import City, Listing, ListingPhoto, MaterialType
 from catalog.serializers import (
     ALLOWED_LISTING_PHOTO_FORMATS,
     MAX_LISTING_PHOTOS,
@@ -347,3 +347,187 @@ class ListingPhotoUploadApiTests(APITestCase):
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(self.ListingPhoto.objects.count(), 0)
+
+
+class ListingPhotoManagementApiTests(APITestCase):
+    def setUp(self):
+        self.media_dir = tempfile.TemporaryDirectory()
+        self.media_override = override_settings(MEDIA_ROOT=self.media_dir.name)
+        self.media_override.enable()
+        self.user = User.objects.create_user(
+            username="photo_manager",
+            email="photo-manager@example.com",
+            password="StrongPassword!2026",
+        )
+        self.other_user = User.objects.create_user(
+            username="photo_manager_other",
+            email="photo-manager-other@example.com",
+            password="StrongPassword!2026",
+        )
+        _, token = AuthToken.objects.create(self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
+        self.listing = Listing.objects.create(
+            app_user=self.user,
+            title="Объявление для управления фото",
+            status=Listing.Status.ACTIVE,
+        )
+
+    def tearDown(self):
+        self.media_override.disable()
+        self.media_dir.cleanup()
+        super().tearDown()
+
+    @staticmethod
+    def make_jpeg(name="photo.jpg"):
+        buffer = BytesIO()
+        Image.new("RGB", (4, 4), color="orange").save(buffer, format="JPEG")
+        return SimpleUploadedFile(name, buffer.getvalue(), content_type="image/jpeg")
+
+    def create_photo(self, listing=None, name="photo.jpg", position=0):
+        return ListingPhoto.objects.create(
+            listing=listing or self.listing,
+            image=self.make_jpeg(name),
+            position=position,
+        )
+
+    def test_owner_can_add_photos_to_existing_listing(self):
+        response = self.client.post(
+            f"/api/catalog/listings/{self.listing.pk}/photos/",
+            {"photos": [self.make_jpeg("new-1.jpg"), self.make_jpeg("new-2.jpg")]},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(len(response.data["photos"]), 2)
+        self.assertEqual([photo["position"] for photo in response.data["photos"]], [0, 1])
+
+    def test_add_photos_respects_total_limit_of_five(self):
+        for position in range(5):
+            self.create_photo(name=f"existing-{position}.jpg", position=position)
+
+        response = self.client.post(
+            f"/api/catalog/listings/{self.listing.pk}/photos/",
+            {"photos": [self.make_jpeg("sixth.jpg")]},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.listing.photos.count(), 5)
+
+    def test_user_cannot_add_photos_to_another_users_listing(self):
+        other_listing = Listing.objects.create(
+            app_user=self.other_user,
+            title="Чужое объявление",
+        )
+
+        response = self.client.post(
+            f"/api/catalog/listings/{other_listing.pk}/photos/",
+            {"photos": [self.make_jpeg()]},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(other_listing.photos.count(), 0)
+
+    def test_owner_can_delete_photo_and_physical_file(self):
+        photo = self.create_photo()
+        storage = photo.image.storage
+        image_name = photo.image.name
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(
+                f"/api/catalog/listings/{self.listing.pk}/photos/{photo.pk}/"
+            )
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(ListingPhoto.objects.filter(pk=photo.pk).exists())
+        self.assertFalse(storage.exists(image_name))
+
+    def test_user_cannot_delete_photo_from_another_listing(self):
+        other_listing = Listing.objects.create(
+            app_user=self.other_user,
+            title="Чужое объявление",
+        )
+        photo = self.create_photo(listing=other_listing)
+
+        response = self.client.delete(
+            f"/api/catalog/listings/{self.listing.pk}/photos/{photo.pk}/"
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(ListingPhoto.objects.filter(pk=photo.pk).exists())
+
+    def test_owner_can_reorder_all_photos(self):
+        photos = [
+            self.create_photo(name=f"ordered-{index}.jpg", position=index)
+            for index in range(3)
+        ]
+        ordered_ids = [str(photo.pk) for photo in reversed(photos)]
+
+        response = self.client.patch(
+            f"/api/catalog/listings/{self.listing.pk}/photos/order/",
+            {"photo_ids": ordered_ids},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            [photo["id"] for photo in response.data["photos"]], ordered_ids
+        )
+        self.assertEqual(
+            [photo["position"] for photo in response.data["photos"]], [0, 1, 2]
+        )
+
+    def test_reorder_rejects_missing_or_duplicate_photo_ids(self):
+        first = self.create_photo(name="first.jpg", position=0)
+        self.create_photo(name="second.jpg", position=1)
+
+        response = self.client.patch(
+            f"/api/catalog/listings/{self.listing.pk}/photos/order/",
+            {"photo_ids": [str(first.pk), str(first.pk)]},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.listing.photos.count(), 2)
+
+    def test_delete_compacts_positions_before_next_upload(self):
+        first = self.create_photo(name="first-in-sequence.jpg", position=0)
+        middle = self.create_photo(name="middle-in-sequence.jpg", position=1)
+        last = self.create_photo(name="last-in-sequence.jpg", position=2)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            delete_response = self.client.delete(
+                f"/api/catalog/listings/{self.listing.pk}/photos/{middle.pk}/"
+            )
+
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertEqual(
+            list(self.listing.photos.values_list("position", flat=True)),
+            [0, 1],
+        )
+
+        add_response = self.client.post(
+            f"/api/catalog/listings/{self.listing.pk}/photos/",
+            {"photos": [self.make_jpeg("appended-after-delete.jpg")]},
+            format="multipart",
+        )
+
+        self.assertEqual(add_response.status_code, 200, add_response.data)
+        self.assertEqual(
+            [photo["position"] for photo in add_response.data["photos"]],
+            [0, 1, 2],
+        )
+        self.assertEqual(
+            set(photo["id"] for photo in add_response.data["photos"]),
+            {str(first.pk), str(last.pk), add_response.data["photos"][2]["id"]},
+        )
+    def test_add_photos_requires_at_least_one_file(self):
+        response = self.client.post(
+            f"/api/catalog/listings/{self.listing.pk}/photos/",
+            {},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.listing.photos.count(), 0)
