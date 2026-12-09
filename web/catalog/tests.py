@@ -1,10 +1,22 @@
+from io import BytesIO
+import tempfile
+
 from django.contrib.auth import get_user_model
+from django.test import override_settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
+from django.utils.datastructures import MultiValueDict
 from knox.models import AuthToken
+from PIL import Image
 from rest_framework.test import APITestCase
 
 from accounts.models import AppUserProfile, TelegramUser
 from catalog.models import City, Listing, MaterialType
+from catalog.serializers import (
+    ALLOWED_LISTING_PHOTO_FORMATS,
+    MAX_LISTING_PHOTOS,
+    ListingPhotoUploadSerializer,
+)
 
 
 User = get_user_model()
@@ -180,3 +192,158 @@ class ListingApiTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["id"], str(telegram_listing.pk))
+
+
+class ListingPhotoSerializerTests(APITestCase):
+    @staticmethod
+    def make_image(image_format="JPEG", filename=None, extra_bytes=b""):
+        buffer = BytesIO()
+        Image.new("RGB", (2, 2), color="orange").save(buffer, format=image_format)
+        content = buffer.getvalue() + extra_bytes
+        extensions = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp", "GIF": "gif"}
+        content_types = {
+            "JPEG": "image/jpeg",
+            "PNG": "image/png",
+            "WEBP": "image/webp",
+            "GIF": "image/gif",
+        }
+        filename = filename or f"photo.{extensions[image_format].lower()}"
+        return SimpleUploadedFile(
+            filename,
+            content,
+            content_type=content_types[image_format],
+        )
+
+    def test_accepts_valid_jpeg_photo(self):
+        serializer = ListingPhotoUploadSerializer(
+            data=MultiValueDict({"photos": [self.make_image()]})
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(len(serializer.validated_data["photos"]), 1)
+
+    def test_accepts_supported_image_formats(self):
+        for image_format in ALLOWED_LISTING_PHOTO_FORMATS:
+            with self.subTest(image_format=image_format):
+                serializer = ListingPhotoUploadSerializer(
+                    data=MultiValueDict(
+                        {"photos": [self.make_image(image_format)]}
+                    )
+                )
+                self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_rejects_more_than_five_photos(self):
+        photos = [self.make_image(filename=f"photo-{index}.jpg") for index in range(
+            MAX_LISTING_PHOTOS + 1
+        )]
+        serializer = ListingPhotoUploadSerializer(
+            data=MultiValueDict({"photos": photos})
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("photos", serializer.errors)
+
+    def test_rejects_unsupported_image_format(self):
+        serializer = ListingPhotoUploadSerializer(
+            data=MultiValueDict({"photos": [self.make_image("GIF")]})
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("photos", serializer.errors)
+
+    def test_rejects_file_larger_than_ten_megabytes(self):
+        oversized_image = self.make_image(extra_bytes=b"x" * (10 * 1024 * 1024))
+        serializer = ListingPhotoUploadSerializer(
+            data=MultiValueDict({"photos": [oversized_image]})
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("photos", serializer.errors)
+
+    def test_rejects_invalid_image_content(self):
+        invalid_image = SimpleUploadedFile(
+            "not-an-image.jpg",
+            b"this is not an image",
+            content_type="image/jpeg",
+        )
+        serializer = ListingPhotoUploadSerializer(
+            data=MultiValueDict({"photos": [invalid_image]})
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("photos", serializer.errors)
+
+
+class ListingPhotoUploadApiTests(APITestCase):
+    def setUp(self):
+        from catalog.models import ListingPhoto
+
+        self.ListingPhoto = ListingPhoto
+        self.media_dir = tempfile.TemporaryDirectory()
+        self.media_override = override_settings(MEDIA_ROOT=self.media_dir.name)
+        self.media_override.enable()
+
+        self.user = User.objects.create_user(
+            username="photo_owner",
+            email="photo-owner@example.com",
+            password="StrongPassword!2026",
+        )
+        AppUserProfile.objects.create(user=self.user, email=self.user.email)
+        self.material = MaterialType.objects.create(
+            name="Песок для фото",
+            slug="pesok-dlya-foto",
+        )
+        self.city = City.objects.create(
+            name="Город для фото",
+            region="Ленинградская область",
+        )
+        _, token = AuthToken.objects.create(self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
+
+    def tearDown(self):
+        self.media_override.disable()
+        self.media_dir.cleanup()
+        super().tearDown()
+
+    @staticmethod
+    def make_jpeg():
+        buffer = BytesIO()
+        Image.new("RGB", (4, 4), color="orange").save(buffer, format="JPEG")
+        return SimpleUploadedFile(
+            "listing-photo.jpg",
+            buffer.getvalue(),
+            content_type="image/jpeg",
+        )
+
+    def test_authenticated_user_can_create_listing_with_multiple_photos(self):
+        payload = {
+            "title": "Песок с фотографиями",
+            "description": "Объявление с двумя изображениями",
+            "material_type_id": str(self.material.pk),
+            "city_id": str(self.city.pk),
+            "photos": [self.make_jpeg(), self.make_jpeg()],
+        }
+        response = self.client.post(
+            "/api/catalog/listings/", payload, format="multipart"
+        )
+
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(len(response.data["photos"]), 2)
+        self.assertEqual(self.ListingPhoto.objects.count(), 2)
+        self.assertEqual([p["position"] for p in response.data["photos"]], [0, 1])
+        for photo in response.data["photos"]:
+            self.assertTrue(photo["id"])
+            self.assertTrue(photo["image"].startswith("http://testserver/media/"))
+
+    def test_photo_upload_still_requires_authentication(self):
+        self.client.credentials()
+        payload = MultiValueDict({
+            "title": ["Без авторизации"],
+            "photos": [self.make_jpeg()],
+        })
+        response = self.client.post(
+            "/api/catalog/listings/", payload, format="multipart"
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.ListingPhoto.objects.count(), 0)

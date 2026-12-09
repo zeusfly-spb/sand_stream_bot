@@ -42,10 +42,14 @@ def city_to_dict(c):
         "is_active": c.is_active
     }
 
-def listing_to_dict(l):
+def listing_to_dict(l, request=None):
     photos = [{
-        "id": p.id,
-        "image": p.image.url if p.image else "",
+        "id": str(p.id),
+        "image": (
+            request.build_absolute_uri(p.image.url)
+            if p.image and request
+            else p.image.url if p.image else ""
+        ),
         "position": p.position
     } for p in l.photos.all()]
     return {

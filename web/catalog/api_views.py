@@ -1,17 +1,20 @@
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from catalog.models import Listing
-from catalog.serializers import ListingWriteSerializer
+from catalog.serializers import ListingCreateSerializer, ListingWriteSerializer
 from config.api_views import listing_to_dict
 
 
 class ListingCollectionView(APIView):
     """Публичный каталог и создание объявления авторизованным пользователем."""
+
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def get_permissions(self):
         if self.request.method == "POST":
@@ -37,10 +40,10 @@ class ListingCollectionView(APIView):
                 title__icontains=search
             ) | queryset.filter(description__icontains=search)
 
-        return Response([listing_to_dict(item) for item in queryset])
+        return Response([listing_to_dict(item, request=request) for item in queryset])
 
     def post(self, request):
-        serializer = ListingWriteSerializer(data=request.data)
+        serializer = ListingCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         profile = getattr(request.user, "app_profile", None)
@@ -60,7 +63,7 @@ class ListingCollectionView(APIView):
         )
 
         return Response(
-            listing_to_dict(listing),
+            listing_to_dict(listing, request=request),
             status=status.HTTP_201_CREATED,
         )
 
@@ -77,7 +80,7 @@ class MyListingListView(APIView):
             "seller", "app_user", "material_type", "city"
         ).prefetch_related("photos")
 
-        return Response([listing_to_dict(item) for item in queryset])
+        return Response([listing_to_dict(item, request=request) for item in queryset])
 
 
 class ListingDetailView(APIView):
@@ -98,7 +101,7 @@ class ListingDetailView(APIView):
 
     def get(self, request, pk):
         listing = self.get_object(pk)
-        return Response(listing_to_dict(listing))
+        return Response(listing_to_dict(listing, request=request))
 
     def patch(self, request, pk):
         listing = get_object_or_404(
@@ -113,7 +116,7 @@ class ListingDetailView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         listing = serializer.save()
-        return Response(listing_to_dict(listing))
+        return Response(listing_to_dict(listing, request=request))
 
     def delete(self, request, pk):
         listing = get_object_or_404(
