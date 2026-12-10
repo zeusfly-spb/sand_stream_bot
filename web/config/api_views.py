@@ -68,6 +68,8 @@ def listing_to_dict(l, request=None):
         "contact_name": l.contact_name,
         "contact_phone": l.contact_phone,
         "address": l.address,
+        "latitude": float(l.latitude) if l.latitude is not None else None,
+        "longitude": float(l.longitude) if l.longitude is not None else None,
         "status": l.status,
         "photos": photos,
         "created_at": l.created_at.isoformat() if l.created_at else None,

@@ -99,6 +99,32 @@ class ListingApiTests(APITestCase):
         self.assertEqual(listing.contact_phone, "+79991112233")
         self.assertEqual(TelegramUser.objects.count(), 0)
 
+    def test_listing_api_accepts_and_returns_coordinates(self):
+        self.authenticate_as(self.user)
+
+        response = self.client.post(
+            "/api/catalog/listings/",
+            {
+                "title": "Песок с координатами",
+                "material_type_id": self.material.pk,
+                "city_id": self.city.pk,
+                "latitude": "59.934280",
+                "longitude": "30.335099",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["latitude"], 59.93428)
+        self.assertEqual(response.data["longitude"], 30.335099)
+
+        detail_response = self.client.get(
+            f"/api/catalog/listings/{response.data['id']}/"
+        )
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertEqual(detail_response.data["latitude"], 59.93428)
+        self.assertEqual(detail_response.data["longitude"], 30.335099)
+
     def test_my_listings_returns_only_current_users_listings(self):
         own_listing = self.create_app_listing()
         self.create_app_listing(self.other_user, "Чужое объявление")
