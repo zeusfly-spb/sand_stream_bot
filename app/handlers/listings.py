@@ -138,7 +138,20 @@ async def process_material(
         await message.answer("Пожалуйста, введите название материала.")
         return
 
-    await state.update_data(material_name=message.text.strip())
+    material = await find_material(message.text.strip())
+
+    if material is None:
+        await message.answer(
+            "Материал не найден или больше не доступен. "
+            "Выберите материал из списка.",
+            reply_markup=await listing_material_keyboard(),
+        )
+        return
+
+    await state.update_data(
+        material_id=material.id,
+        material_name=material.name,
+    )
 
     await state.set_state(ListingForm.title)
 
