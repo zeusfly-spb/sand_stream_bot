@@ -4,7 +4,6 @@ from decimal import Decimal
 from asgiref.sync import sync_to_async
 from django.db import transaction
 from django.utils import timezone
-from django.utils.text import slugify
 
 from accounts.models import TelegramUser
 from catalog.models import City, Listing, MaterialType
@@ -16,17 +15,6 @@ UNIT_LABELS = {
     "bag": "меш.",
     "pcs": "шт.",
 }
-
-def _slug_for(name: str) -> str:
-    base = slugify(name, allow_unicode=True) or "material"
-    slug = base
-    index = 2
-
-    while MaterialType.objects.exclude(name=name).filter(slug=slug).exists():
-        slug = f"{base}-{index}"
-        index += 1
-
-    return slug
 
 
 def _create_listing(data: dict, telegram_user_data: dict) -> str:
@@ -41,21 +29,36 @@ def _create_listing(data: dict, telegram_user_data: dict) -> str:
             },
         )
 
+        material_id = data.get("material_id")
+
+        material = MaterialType.objects.filter(
+            pk=material_id,
+            is_active=True,
+        ).first()
+
+        if material is None:
+            raise ValueError(
+                "Выбранный материал больше не доступен. "
+                "Выберите другой материал."
+            )
+
         unit_label = UNIT_LABELS[data["unit"]]
 
-        material, _ = MaterialType.objects.get_or_create(
-            name=data["material_name"],
-            defaults={"slug": _slug_for(data["material_name"])},
-        )
+        city = None
+        city_id = data.get("city_id")
+        if city_id is not None:
+            city = City.objects.filter(id=city_id, is_active=True).first()
+        if city is None and data.get("city"):
+            city = City.objects.filter(name__iexact=data["city"]).first()
 
-        city = City.objects.filter(name__iexact=data["city"]).first()
+        city_raw = data.get("city") or (city.name if city else "")
 
         listing = Listing.objects.create(
             seller=telegram_user,
             material_type=material,
             material_raw=data["material_name"],
             city=city,
-            city_raw="" if city else data["city"],
+            city_raw=city_raw,
             title=data["title"],
             description=data.get("description", ""),
             address=data.get("address", ""),
