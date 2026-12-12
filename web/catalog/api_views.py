@@ -1,3 +1,5 @@
+import logging
+
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -15,6 +17,9 @@ from catalog.serializers import (
     MAX_LISTING_PHOTOS,
 )
 from config.api_views import listing_to_dict
+
+
+logger = logging.getLogger("django.request")
 
 
 class ListingCollectionView(APIView):
@@ -49,29 +54,42 @@ class ListingCollectionView(APIView):
         return Response([listing_to_dict(item, request=request) for item in queryset])
 
     def post(self, request):
-        serializer = ListingCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        stage = "parse_and_validate"
+        try:
+            serializer = ListingCreateSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
 
-        profile = getattr(request.user, "app_profile", None)
-        listing = serializer.save(
-            app_user=request.user,
-            seller=None,
-            status=Listing.Status.ACTIVE,
-            published_at=timezone.now(),
-            contact_name=(
-                serializer.validated_data.get("contact_name")
-                or request.user.get_full_name()
-            ),
-            contact_phone=(
-                serializer.validated_data.get("contact_phone")
-                or (profile.phone if profile else "")
-            ),
-        )
+            stage = "save_listing_and_photos"
+            profile = getattr(request.user, "app_profile", None)
+            listing = serializer.save(
+                app_user=request.user,
+                seller=None,
+                status=Listing.Status.ACTIVE,
+                published_at=timezone.now(),
+                contact_name=(
+                    serializer.validated_data.get("contact_name")
+                    or request.user.get_full_name()
+                ),
+                contact_phone=(
+                    serializer.validated_data.get("contact_phone")
+                    or (profile.phone if profile else "")
+                ),
+            )
 
-        return Response(
-            listing_to_dict(listing, request=request),
-            status=status.HTTP_201_CREATED,
-        )
+            stage = "serialize_response"
+            response_data = listing_to_dict(listing, request=request)
+            return Response(
+                response_data,
+                status=status.HTTP_201_CREATED,
+            )
+        except Exception:
+            logger.exception(
+                "Android listing creation failed: stage=%s user_id=%s content_type=%s",
+                stage,
+                getattr(request.user, "pk", None),
+                request.content_type,
+            )
+            raise
 
 
 class MyListingListView(APIView):

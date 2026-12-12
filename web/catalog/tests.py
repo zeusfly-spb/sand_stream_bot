@@ -1,5 +1,6 @@
 from io import BytesIO
 import tempfile
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import override_settings
@@ -98,6 +99,32 @@ class ListingApiTests(APITestCase):
         self.assertIsNone(listing.seller)
         self.assertEqual(listing.contact_phone, "+79991112233")
         self.assertEqual(TelegramUser.objects.count(), 0)
+
+    def test_listing_creation_logs_unexpected_exception_with_stage(self):
+        self.authenticate_as(self.user)
+
+        with patch(
+            "catalog.api_views.ListingCreateSerializer.save",
+            side_effect=RuntimeError("diagnostic test failure"),
+        ):
+            with self.assertLogs("django.request", level="ERROR") as captured:
+                with self.assertRaises(RuntimeError):
+                    self.client.post(
+                        "/api/catalog/listings/",
+                        {"title": "Объявление для проверки логирования"},
+                        format="json",
+                    )
+
+        self.assertTrue(
+            any(
+                "stage=save_listing_and_photos" in message
+                and "user_id=" in message
+                and "Traceback" in message
+                for message in captured.output
+            ),
+            captured.output,
+        )
+        self.assertEqual(Listing.objects.count(), 0)
 
     def test_listing_api_accepts_and_returns_coordinates(self):
         self.authenticate_as(self.user)
