@@ -88,5 +88,6 @@ def get_listing_by_id(listing_id: UUID):
             status=Listing.Status.ACTIVE,
         )
         .select_related("material_type", "city")
+        .prefetch_related("photos")
         .first()
     )

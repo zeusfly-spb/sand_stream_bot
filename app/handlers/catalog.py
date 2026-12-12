@@ -1,9 +1,17 @@
+import logging
 from html import escape
+from pathlib import Path
 from uuid import UUID
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    FSInputFile,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    Message,
+)
 
 from app.keyboards.catalog import (
     catalog_keyboard,
@@ -17,6 +25,7 @@ from app.services.search import (
 )
 
 router = Router()
+logger = logging.getLogger(__name__)
 
 
 def _format_quantity(listing) -> str:
@@ -100,10 +109,45 @@ async def show_listing_detail(
     data = await state.get_data()
     current_page = data.get("catalog_page", 0)
 
-    await callback.message.edit_text(
-        text,
-        reply_markup=listing_detail_keyboard(page=current_page),
-    )
+    # Load listing photos from the shared Django ListingPhoto model.
+    # Read images from MEDIA_ROOT; do not create duplicate Telegram copies.
+    photo_inputs = []
+    for photo in listing.photos.all()[:5]:
+        try:
+            photo_path = Path(photo.image.path)
+        except (ValueError, NotImplementedError):
+            logger.warning("Could not resolve image path for listing %s", listing.id)
+            continue
+
+        if photo_path.is_file():
+            photo_inputs.append(FSInputFile(photo_path))
+        else:
+            logger.warning(
+                "Image for listing %s does not exist: %s",
+                listing.id,
+                photo_path,
+            )
+
+    detail_keyboard = listing_detail_keyboard(page=current_page)
+
+    if photo_inputs:
+        await callback.message.edit_text("Listing photos:")
+        if len(photo_inputs) == 1:
+            await callback.message.answer_photo(photo_inputs[0])
+        else:
+            media = [InputMediaPhoto(media=photo) for photo in photo_inputs]
+            await callback.message.answer_media_group(media=media)
+
+        await callback.message.answer(
+            text,
+            reply_markup=detail_keyboard,
+        )
+    else:
+        await callback.message.edit_text(
+            text,
+            reply_markup=detail_keyboard,
+        )
+
     await callback.answer()
 
 
