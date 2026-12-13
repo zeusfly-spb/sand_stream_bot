@@ -2,12 +2,15 @@
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, ReplyKeyboardRemove
+from io import BytesIO
+import asyncio
 
 from app.states.listing import ListingForm
 
 from decimal import Decimal, InvalidOperation
 from app.keyboards.listings import (
     listing_confirmation_keyboard,
+    listing_photos_keyboard,
     quantity_unit_keyboard,
     location_keyboard,
     QUANTITY_UNITS,
@@ -30,7 +33,23 @@ logger = logging.getLogger(__name__)
 
 
 router = Router()
+_listing_photo_locks: dict[int, asyncio.Lock] = {}
 
+
+
+async def start_listing_photos(
+    message: Message,
+    state: FSMContext,
+) -> None:
+    await state.update_data(photo_file_ids=[])
+    await state.set_state(ListingForm.photos)
+    await message.answer(
+        "Шаг 10 из 11. Добавьте фотографии объявления.\n\n"
+        "Отправьте до 5 фотографий по одной или альбомом. "
+        "Когда закончите, нажмите «Готово».\n"
+        "Если фотографии не нужны, нажмите «Пропустить».",
+        reply_markup=listing_photos_keyboard(),
+    )
 
 
 async def show_listing_preview(
@@ -65,7 +84,7 @@ async def show_listing_preview(
     )
 
     preview = (
-        "📋 <b>Шаг 10 из 10. Проверьте объявление</b>\n\n"
+        "📋 <b>Шаг 11 из 11. Проверьте объявление</b>\n\n"
         f"🪨 <b>Материал:</b> {material}\n"
         f"📝 <b>Заголовок:</b> {title}\n"
         f"📄 <b>Описание:</b> {description}\n"
@@ -73,7 +92,8 @@ async def show_listing_preview(
         f"💰 <b>Цена:</b> {price}\n"
         f"📍 <b>Город:</b> {city}\n"
         f"🏠 <b>Адрес:</b> {address}\n"
-        f"🌍 <b>Геопозиция:</b> {location_text}\n\n"
+        f"🌍 <b>Геопозиция:</b> {location_text}\n"
+        f"📷 <b>Фотографии:</b> {len(data.get('photo_file_ids', []))} из 5\n\n"
         "Всё верно? Подтвердите объявление."
     )
 
@@ -425,7 +445,7 @@ async def skip_listing_location(
         reply_markup=ReplyKeyboardRemove(),
     )
 
-    await show_listing_preview(message, state)
+    await start_listing_photos(message, state)
     
 @router.message(ListingForm.location, F.location)
 async def process_listing_location(
@@ -445,7 +465,71 @@ async def process_listing_location(
         reply_markup=ReplyKeyboardRemove(),
     )
 
-    await show_listing_preview(message, state)
+    await start_listing_photos(message, state)
+
+@router.message(ListingForm.photos, F.photo)
+async def process_listing_photo(message: Message, state: FSMContext) -> None:
+    user_id = message.from_user.id if message.from_user else 0
+    lock = _listing_photo_locks.setdefault(user_id, asyncio.Lock())
+
+    photo = message.photo[-1]
+    if photo.file_size and photo.file_size > 10 * 1024 * 1024:
+        await message.answer("Фотография слишком большая. Максимальный размер — 10 МБ.")
+        return
+
+    async with lock:
+        data = await state.get_data()
+        photo_file_ids = data.get("photo_file_ids", [])
+        if len(photo_file_ids) >= 5:
+            photo_count = len(photo_file_ids)
+            added = False
+        else:
+            photo_file_ids.append(photo.file_id)
+            await state.update_data(photo_file_ids=photo_file_ids)
+            photo_count = len(photo_file_ids)
+            added = True
+
+    if not added:
+        await message.answer("Можно добавить не более 5 фотографий. Нажмите «Готово».")
+    elif photo_count == 5:
+        await message.answer(
+            "Добавлено 5 из 5 фотографий. Нажмите «Готово», чтобы продолжить."
+        )
+    else:
+        await message.answer(
+            f"Фотография добавлена ({photo_count} из 5). "
+            "Можете отправить ещё или нажать «Готово»."
+        )
+
+
+@router.message(ListingForm.photos, F.text.in_({"Готово", "Пропустить"}))
+async def finish_listing_photos(message: Message, state: FSMContext) -> None:
+    user_id = message.from_user.id if message.from_user else 0
+    lock = _listing_photo_locks.setdefault(user_id, asyncio.Lock())
+
+    async with lock:
+        data = await state.get_data()
+        photo_count = len(data.get("photo_file_ids", []))
+        if message.text == "Готово" and photo_count == 0:
+            await message.answer(
+                "Вы ещё не добавили фотографии. Отправьте фото или нажмите «Пропустить»."
+            )
+            return
+
+        await message.answer(
+            "Фотографии пропущены." if photo_count == 0 else f"Добавлено фотографий: {photo_count}.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        await show_listing_preview(message, state)
+
+
+@router.message(ListingForm.photos)
+async def invalid_listing_photo_input(message: Message, state: FSMContext) -> None:
+    await message.answer(
+        "Отправьте фотографию, нажмите «Готово» или «Пропустить».",
+        reply_markup=listing_photos_keyboard(),
+    )
+
 
 @router.callback_query(
     ListingForm.confirmation,
@@ -474,9 +558,21 @@ async def confirm_listing(
     }
 
     try:
+        photo_contents = []
+        for file_id in data.get("photo_file_ids", []):
+            buffer = BytesIO()
+            downloaded = await callback.bot.download(
+                file_id,
+                destination=buffer,
+            )
+            if downloaded is None:
+                raise ValueError("Не удалось загрузить одну из фотографий.")
+            photo_contents.append(buffer.getvalue())
+
         listing_id = await create_listing(
             data,
             telegram_user_data,
+            photo_contents,
         )
 
     except ValueError as error:

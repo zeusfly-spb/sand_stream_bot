@@ -1,12 +1,19 @@
 
 from decimal import Decimal
+from io import BytesIO
 
 from asgiref.sync import sync_to_async
+from django.core.files.base import ContentFile
+from PIL import Image, UnidentifiedImageError
 from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import TelegramUser
-from catalog.models import City, Listing, MaterialType
+from catalog.models import City, Listing, ListingPhoto, MaterialType
+
+MAX_LISTING_PHOTOS = 5
+MAX_LISTING_PHOTO_SIZE = 10 * 1024 * 1024
+ALLOWED_PHOTO_FORMATS = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}
 
 UNIT_LABELS = {
     "m3": "м³",
@@ -17,7 +24,11 @@ UNIT_LABELS = {
 }
 
 
-def _create_listing(data: dict, telegram_user_data: dict) -> str:
+def _create_listing(
+    data: dict,
+    telegram_user_data: dict,
+    photos: list[bytes] | None = None,
+) -> str:
     """Создаёт пользователя и объявление. Возвращает UUID строкой."""
     with transaction.atomic():
         telegram_user, _ = TelegramUser.objects.update_or_create(
@@ -74,11 +85,40 @@ def _create_listing(data: dict, telegram_user_data: dict) -> str:
             published_at=timezone.now(),
         )
 
+        photos = photos or []
+        if len(photos) > MAX_LISTING_PHOTOS:
+            raise ValueError("Можно добавить не более 5 фотографий.")
+        validated_photos = []
+        for image_data in photos:
+            if len(image_data) > MAX_LISTING_PHOTO_SIZE:
+                raise ValueError("Размер одной фотографии не должен превышать 10 МБ.")
+            try:
+                with Image.open(BytesIO(image_data)) as image:
+                    image_format = image.format
+                    image.verify()
+            except (UnidentifiedImageError, OSError, ValueError):
+                raise ValueError("Одна из фотографий повреждена или имеет неверный формат.")
+            extension = ALLOWED_PHOTO_FORMATS.get(image_format)
+            if extension is None:
+                raise ValueError("Допустимые форматы фотографий: JPEG, PNG и WebP.")
+            validated_photos.append((image_data, extension))
+
+        for position, (image_data, extension) in enumerate(validated_photos):
+            ListingPhoto.objects.create(
+                listing=listing,
+                image=ContentFile(image_data, name=f"telegram_{position + 1}.{extension}"),
+                position=position,
+            )
+
         return str(listing.id)
 
 
-async def create_listing(data: dict, telegram_user_data: dict) -> str:
+async def create_listing(
+    data: dict,
+    telegram_user_data: dict,
+    photos: list[bytes] | None = None,
+) -> str:
     """Создаёт объявление через Django ORM."""
     return await sync_to_async(_create_listing, thread_sensitive=True)(
-        data, telegram_user_data
+        data, telegram_user_data, photos
     )
