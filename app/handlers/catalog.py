@@ -131,7 +131,7 @@ async def show_listing_detail(
     detail_keyboard = listing_detail_keyboard(page=current_page)
 
     if photo_inputs:
-        await callback.message.edit_text("Listing photos:")
+        await callback.message.delete()
         if len(photo_inputs) == 1:
             await callback.message.answer_photo(photo_inputs[0])
         else:
