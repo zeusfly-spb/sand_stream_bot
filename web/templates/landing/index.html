@@ -62,7 +62,7 @@ header{position:sticky;top:0;z-index:20;background:var(--navy);color:#fff;paddin
 .bar{display:flex;align-items:center;gap:20px;min-height:68px}
 .brand{display:flex;align-items:center;gap:12px;text-decoration:none;font:600 18px var(--f-head)}
 .badge{width:44px;height:44px;border-radius:10px;background:#fbfbfa;display:grid;place-items:center;overflow:hidden;flex:none}
-.badge img{width:120%;height:120%;object-fit:cover}
+.badge img{width:100%;height:100%;object-fit:contain}
 .nav{display:flex;gap:26px;margin-left:auto}
 .nav a{text-decoration:none;font-weight:500;font-size:15px;opacity:.85;padding:6px 2px;border-bottom:2px solid transparent}
 .nav a:hover{opacity:1;border-color:var(--orange)}
@@ -169,7 +169,7 @@ footer .brand{color:#fff;margin-bottom:14px}
 <body>
 <header id="top">
   <div class="wrap bar">
-    <a class="brand" href="#top" aria-label="SandStream — на главную"><span class="badge"><img src="{% static 'landing/images/mockup-original-2feb43f5.jpg' %}" alt=""></span>SandStream</a>
+    <a class="brand" href="#top" aria-label="SandStream — на главную"><span class="badge"><img src="{% static 'catalog/img/ssb-logo.jpg' %}" alt=""></span>SandStream</a>
     <nav class="nav" aria-label="Разделы сайта">
       <a href="#about">О платформе</a><a href="#features">Возможности</a><a href="#ways">Как пользоваться</a><a href="#roadmap">Развитие</a><a href="#bot">Telegram-бот</a>
       <div class="m-cta"><a class="btn btn-primary" data-link="android">Скачать приложение</a></div>
@@ -289,7 +289,7 @@ footer .brand{color:#fff;margin-bottom:14px}
   <div class="wrap">
     <div class="f-grid">
       <div>
-        <a class="brand" href="#top"><span class="badge"><img src="{% static 'landing/images/mockup-original-2feb43f5.jpg' %}" alt=""></span>SandStream</a>
+        <a class="brand" href="#top"><span class="badge"><img src="{% static 'catalog/img/ssb-logo.jpg' %}" alt=""></span>SandStream</a>
         <p style="max-width:38ch">Площадка объявлений для покупателей и продавцов. Один сервер, несколько способов доступа.</p>
       </div>
       <div><h4>Платформа</h4><ul><li><a data-link="android">Android-приложение</a></li><li><a data-link="telegram">Telegram-бот</a></li></ul></div>
