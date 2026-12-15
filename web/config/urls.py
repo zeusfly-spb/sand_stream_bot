@@ -14,8 +14,10 @@ from catalog.api_views import (
     MyListingListView,
 )
 from config.api_views import materials_list, cities_list
+from config.views import landing_page
 
 urlpatterns = [
+    path("", landing_page, name="home"),
     path("admin/", admin.site.urls),
     path("api/accounts/register/", RegisterView.as_view(), name="api-register"),
     path("api/accounts/login/", LoginView.as_view(), name="api-login"),

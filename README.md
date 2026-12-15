@@ -51,7 +51,7 @@ Telegram-бот и админ-панель для публикации и пои
 └──────────────────────┘
 ```
 
-Это **shared-database** схема: Telegram — основной интерфейс, Django — модели, миграции и админка. Публичного HTTP API и веб-каталога пока нет.
+Это **shared-database** схема: Telegram и Android используют единое ядро Django и общую БД. REST API обслуживает Android, а публичная главная страница SandStream открывается по корневому адресу `/`. Полноценный веб-каталог маркетплейса пока не реализован.
 
 ---
 
@@ -77,6 +77,26 @@ Telegram-бот и админ-панель для публикации и пои
 - Свой числовой Telegram ID (для `ADMIN_IDS`) — удобно взять у [@userinfobot](https://t.me/userinfobot)
 
 ---
+
+## Публичная главная страница
+
+Главная страница SandStream обслуживается Django по адресу `/`:
+
+- Шаблон: `web/templates/landing/index.html`
+- Изображения: `web/catalog/static/landing/images/`
+- View и маршрут: `web/config/views.py`, `web/config/urls.py`
+
+Ссылки на Android-приложение, Telegram-бота, контактную почту и политику конфиденциальности задаются в `.env`:
+
+| Переменная | Назначение |
+|---|---|
+| `SANDSTREAM_ANDROID_APK_URL` | Direct public URL of the APK hosted on the server (for example, `/media/downloads/sandstream.apk`). |
+| `SANDSTREAM_ANDROID_URL` | Legacy fallback used only when the new APK URL is empty. |
+| `SANDSTREAM_TELEGRAM_URL` | ссылка на Telegram-бота |
+| `SANDSTREAM_CONTACT_EMAIL` | контактная почта в подвале |
+| `SANDSTREAM_PRIVACY_URL` | ссылка на политику конфиденциальности |
+
+Если значение не задано, соответствующая кнопка не ведёт на фиктивный адрес, а необязательные пункты подвала скрываются. Перед production-развёртыванием соберите статику командой `python web/manage.py collectstatic --noinput` и настройте веб-сервер на раздачу `STATIC_ROOT`.
 
 ## Быстрый старт (Windows / PowerShell)
 
