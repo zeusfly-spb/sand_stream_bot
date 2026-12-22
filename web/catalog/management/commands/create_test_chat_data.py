@@ -59,7 +59,7 @@ TEST_LISTINGS = (
         "quantity": "15",
         "quantity_unit": "м³",
         "address": "Всеволожск",
-        "photo": "listings/26/12/peat.jpg",
+        "photo": "listings/26/12/brown_soil.jpg",
     },
 )
 
