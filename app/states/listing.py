@@ -12,4 +12,5 @@ class ListingForm(StatesGroup):
     city = State()
     address = State()
     location = State()
+    photos = State()
     confirmation = State()
