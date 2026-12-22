@@ -5,7 +5,7 @@ from rest_framework.test import APITestCase
 
 from accounts.models import TelegramUser
 from catalog.models import Listing
-from messaging.models import Conversation, Message
+from messaging.models import Conversation, Message, PushDevice
 
 
 User = get_user_model()
@@ -166,3 +166,53 @@ class MessagingApiTests(APITestCase):
         own.refresh_from_db()
         self.assertIsNotNone(incoming.read_at)
         self.assertIsNone(own.read_at)
+
+
+class PushDeviceApiTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="push_user",
+            email="push-user@example.com",
+            password="StrongPassword!2026",
+        )
+        self.other = User.objects.create_user(
+            username="push_other",
+            email="push-other@example.com",
+            password="StrongPassword!2026",
+        )
+        _, token = AuthToken.objects.create(self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token}")
+
+    def test_user_can_register_and_deactivate_own_device(self):
+        payload = {"token": "test-fcm-registration-token", "platform": "android"}
+        registered = self.client.post(
+            "/api/messaging/devices/", payload, format="json"
+        )
+        self.assertEqual(registered.status_code, 201, registered.data)
+        self.assertTrue(
+            PushDevice.objects.filter(user=self.user, token=payload["token"], is_active=True).exists()
+        )
+
+        deactivated = self.client.delete(
+            "/api/messaging/devices/", payload, format="json"
+        )
+        self.assertEqual(deactivated.status_code, 200)
+        self.assertFalse(
+            PushDevice.objects.filter(user=self.user, token=payload["token"], is_active=True).exists()
+        )
+
+    def test_token_registration_moves_token_to_current_account(self):
+        device = PushDevice.objects.create(
+            user=self.other,
+            token="shared-device-token",
+            platform="android",
+        )
+        response = self.client.post(
+            "/api/messaging/devices/",
+            {"token": device.token, "platform": "android"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        device.refresh_from_db()
+        self.assertEqual(device.user, self.user)
+        self.assertTrue(device.is_active)

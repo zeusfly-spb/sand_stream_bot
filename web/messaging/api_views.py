@@ -1,3 +1,5 @@
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 from django.shortcuts import get_object_or_404
@@ -8,13 +10,46 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+import logging
+
 from catalog.models import Listing
-from messaging.models import Conversation, Message
+from messaging.models import Conversation, Message, PushDevice
 from messaging.serializers import (
     ConversationListSerializer,
     MessageCreateSerializer,
     MessageSerializer,
+    PushDeviceSerializer,
 )
+
+
+logger = logging.getLogger(__name__)
+
+
+def publish_chat_message(conversation_id, payload):
+    try:
+        async_to_sync(get_channel_layer().group_send)(
+            f"conversation_{conversation_id}",
+            {"type": "chat.message", "message": payload},
+        )
+    except Exception:
+        # REST delivery and persistence must continue if Redis is temporarily unavailable.
+        logger.exception("Could not publish real-time message for conversation %s", conversation_id)
+
+
+def dispatch_new_message(message_id, conversation_id, payload):
+    publish_chat_message(conversation_id, payload)
+    try:
+        from messaging.push import send_new_message_push
+
+        message = Message.objects.select_related(
+            "author",
+            "conversation__listing",
+            "conversation__buyer",
+            "conversation__seller",
+        ).get(pk=message_id)
+        send_new_message_push(message)
+    except Exception:
+        logger.exception("Could not dispatch push for message %s", message_id)
 
 
 def conversation_queryset(user):
@@ -44,6 +79,38 @@ def get_user_conversation(user, conversation_id):
         Q(buyer=user) | Q(seller=user),
         pk=conversation_id,
     )
+
+
+class PushDeviceRegistrationView(APIView):
+    """Register or deactivate an FCM token for the current Android account."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = PushDeviceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        device, created = PushDevice.objects.update_or_create(
+            token=serializer.validated_data["token"],
+            defaults={
+                "user": request.user,
+                "platform": serializer.validated_data.get("platform", "android"),
+                "is_active": True,
+            },
+        )
+        return Response(
+            {"registered": True},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    def delete(self, request):
+        token = request.data.get("token")
+        if not isinstance(token, str) or not token.strip():
+            return Response(
+                {"token": ["Передайте FCM-токен устройства."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        PushDevice.objects.filter(user=request.user, token=token).update(is_active=False)
+        return Response({"registered": False})
 
 
 class ConversationListView(APIView):
@@ -172,8 +239,14 @@ class ConversationMessagesView(APIView):
                 updated_at=message.created_at,
             )
 
+            payload = dict(MessageSerializer(message).data)
+            payload["created_at"] = message.created_at.isoformat()
+            transaction.on_commit(
+                lambda: dispatch_new_message(message.pk, conversation.pk, payload)
+            )
+
         return Response(
-            MessageSerializer(message).data,
+            payload,
             status=status.HTTP_201_CREATED,
         )
 

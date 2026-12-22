@@ -85,3 +85,27 @@ class Message(models.Model):
 
     def __str__(self):
         return f"Сообщение #{self.pk} в диалоге {self.conversation_id}"
+
+
+class PushDevice(models.Model):
+    """FCM token bound to an authenticated Android account."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="push_devices",
+        verbose_name="Пользователь",
+    )
+    token = models.CharField("FCM-токен", max_length=512, unique=True)
+    platform = models.CharField("Платформа", max_length=20, default="android")
+    is_active = models.BooleanField("Активно", default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "устройство для push"
+        verbose_name_plural = "Устройства для push"
+        indexes = [models.Index(fields=("user", "is_active"), name="msg_push_user_active_idx")]
+
+    def __str__(self):
+        return f"{self.user_id}: {self.platform} ({self.pk})"

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from messaging.models import Conversation, Message
+from messaging.models import Conversation, Message, PushDevice
 
 
 class MessageCreateSerializer(serializers.Serializer):
@@ -77,3 +77,10 @@ class ConversationListSerializer(serializers.ModelSerializer):
 
     def get_unread_count(self, obj):
         return getattr(obj, "unread_count", 0)
+
+
+class PushDeviceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PushDevice
+        fields = ("token", "platform")
+        extra_kwargs = {"token": {"validators": []}}

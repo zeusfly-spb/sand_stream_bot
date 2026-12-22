@@ -16,6 +16,7 @@ from catalog.api_views import (
 from config.api_views import materials_list, cities_list
 from config.views import landing_page
 from messaging.api_views import (
+    PushDeviceRegistrationView,
     ConversationListView,
     ConversationMessagesView,
     ConversationReadView,
@@ -30,6 +31,7 @@ urlpatterns = [
     path("api/accounts/logout/", knox_views.LogoutView.as_view(), name="api-logout"),
     path("api/accounts/logout-all/", knox_views.LogoutAllView.as_view(), name="api-logout-all"),
     path("api/accounts/me/", CurrentUserView.as_view(), name="api-current-user"),
+    path("api/messaging/devices/", PushDeviceRegistrationView.as_view(), name="api-push-devices"),
     path("api/messaging/conversations/", ConversationListView.as_view(), name="api-conversations"),
     path("api/messaging/listings/<uuid:listing_id>/conversation/", ListingConversationView.as_view(), name="api-listing-conversation"),
     path("api/messaging/conversations/<int:conversation_id>/messages/", ConversationMessagesView.as_view(), name="api-conversation-messages"),
