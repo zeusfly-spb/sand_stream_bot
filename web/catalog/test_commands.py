@@ -6,7 +6,7 @@ from django.core.management import call_command
 from django.test import TestCase
 
 from accounts.models import AppUserProfile
-from catalog.models import City, Listing, MaterialType
+from catalog.models import City, Listing, ListingPhoto, MaterialType
 
 
 class CreateTestChatDataCommandTests(TestCase):
@@ -72,6 +72,8 @@ class CreateTestChatDataCommandTests(TestCase):
             self.assertIsNone(listing.seller_id)
             self.assertEqual(listing.status, Listing.Status.ACTIVE)
             self.assertIsNotNone(listing.published_at)
+            photo = ListingPhoto.objects.get(listing=listing)
+            self.assertTrue(photo.image.name.startswith("listings/26/12/"))
 
         second_output = StringIO()
         call_command("create_test_chat_data", stdout=second_output)
@@ -81,6 +83,10 @@ class CreateTestChatDataCommandTests(TestCase):
         ).count(), 2)
         self.assertEqual(
             Listing.objects.filter(title__startswith="[CHAT TEST]").count(),
+            3,
+        )
+        self.assertEqual(
+            ListingPhoto.objects.filter(listing__title__startswith="[CHAT TEST]").count(),
             3,
         )
         self.assertNotIn("seller@sandstream.test /", second_output.getvalue())

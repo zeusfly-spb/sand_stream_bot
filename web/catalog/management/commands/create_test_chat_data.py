@@ -6,7 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import AppUserProfile
-from catalog.models import City, Listing, MaterialType
+from catalog.models import City, Listing, ListingPhoto, MaterialType
 
 
 TEST_USERS = (
@@ -35,6 +35,7 @@ TEST_LISTINGS = (
         "quantity": "20",
         "quantity_unit": "м³",
         "address": "Гатчина",
+        "photo": "listings/26/12/sand_yellow_quarry.jpg",
     },
     {
         "title": "[CHAT TEST] Щебень гранитный — Санкт-Петербург",
@@ -46,6 +47,7 @@ TEST_LISTINGS = (
         "quantity": "10",
         "quantity_unit": "т",
         "address": "Санкт-Петербург",
+        "photo": "listings/26/12/crushed_stone_gray_pile.jpg",
     },
     {
         "title": "[CHAT TEST] Плодородный грунт — Всеволожск",
@@ -57,6 +59,7 @@ TEST_LISTINGS = (
         "quantity": "15",
         "quantity_unit": "м³",
         "address": "Всеволожск",
+        "photo": "listings/26/12/peat.jpg",
     },
 )
 
@@ -188,6 +191,12 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Неверный владелец тестового объявления {listing.pk}."
                 )
+
+            ListingPhoto.objects.get_or_create(
+                listing=listing,
+                image=spec["photo"],
+                defaults={"position": 0},
+            )
 
         self.stdout.write(self.style.SUCCESS(
             "Тестовые данные готовы: "
