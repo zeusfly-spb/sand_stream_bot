@@ -44,6 +44,7 @@ INSTALLED_APPS = [
         # SandStreamBot applications
     'catalog',
     "accounts",
+    "messaging",
 ]
 
 MIDDLEWARE = [
