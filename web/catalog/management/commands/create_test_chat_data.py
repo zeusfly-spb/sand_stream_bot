@@ -192,10 +192,10 @@ class Command(BaseCommand):
                     f"Неверный владелец тестового объявления {listing.pk}."
                 )
 
-            ListingPhoto.objects.get_or_create(
+            ListingPhoto.objects.update_or_create(
                 listing=listing,
-                image=spec["photo"],
-                defaults={"position": 0},
+                position=0,
+                defaults={"image": spec["photo"]},
             )
 
         self.stdout.write(self.style.SUCCESS(
